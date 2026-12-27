@@ -25,6 +25,8 @@ venv/
 ENV/
 env/
 .venv/
+.test-deps/
+.model-deps/
 
 # IDE
 .idea/
@@ -35,11 +37,19 @@ env/
 
 # Environment variables
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+.test-api-key-*
 
 # Data directories
 chroma_data/
+redis/
+models/
+evaluation/data/
+evaluation/cache/
+evaluation/results/
+.hf-cache/
+.model-logs/
 *.db
 
 # Logs
@@ -48,6 +58,7 @@ logs/
 
 # Testing
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 .tox/

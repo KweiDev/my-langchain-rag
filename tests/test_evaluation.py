@@ -1,6 +1,7 @@
 """Tests for evaluation metrics."""
 
 import pytest
+
 from src.evaluation.metrics import EvaluationMetrics
 
 
@@ -18,28 +19,20 @@ class TestEvaluationMetrics:
         score = await evaluator.evaluate(
             query="What is machine learning?",
             response="Machine learning is a subset of artificial intelligence.",
-            sources=[{"text": "ML info", "score": 0.9}]
+            sources=[{"text": "ML info", "score": 0.9}],
         )
         assert 0 <= score <= 1
 
     @pytest.mark.asyncio
     async def test_evaluate_no_sources(self, evaluator):
         """Test evaluation without sources."""
-        score = await evaluator.evaluate(
-            query="test query",
-            response="test response",
-            sources=[]
-        )
+        score = await evaluator.evaluate(query="test query", response="test response", sources=[])
         assert 0 <= score <= 1
 
     @pytest.mark.asyncio
     async def test_evaluate_empty_response(self, evaluator):
         """Test evaluation with empty response."""
-        score = await evaluator.evaluate(
-            query="test query",
-            response="",
-            sources=[]
-        )
+        score = await evaluator.evaluate(query="test query", response="", sources=[])
         assert score < 0.5  # Should be low score
 
     def test_get_summary_empty(self, evaluator):
@@ -56,7 +49,8 @@ class TestEvaluationMetrics:
 
         summary = evaluator.get_summary()
         assert summary["total_queries"] == 2
-        assert summary["avg_relevance_score"] > 0
+        assert "avg_evidence_token_coverage" in summary
+        assert "not factual correctness" in summary["quality_note"]
 
     def test_record_error(self, evaluator):
         """Test error recording."""

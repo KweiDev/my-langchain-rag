@@ -1,0 +1,16 @@
+{
+  "file": "sample_manual.pdf",
+  "sha256": "856218106e30dc6e6826377ee7afd8e0b6112ef18a3afc5c7a8f277a6fd9d091",
+  "document_number": "NQ-DEMO",
+  "document_title": "NQ 输出模块测试手册",
+  "document_version": "v1",
+  "question": "NQ-24B 的额定电压和电感性负载表列规格是多少？按该型号对应脚注，同一公共端的四个输出点合计负载上限是多少？请分别回答并引用依据。",
+  "expected": {
+    "voltage_dc": 24,
+    "table_watts": 24,
+    "table_page": 1,
+    "footnote_watts": 48,
+    "footnote_page": 2,
+    "answer": "NQ-24B 的额定电压为 DC 24 V，表列电感性负载规格为 24 W（第 1 页表 T1）。脚注 F2 规定同一公共端四个输出点的合计负载上限为 48 W（第 2 页）。"
+  }
+}

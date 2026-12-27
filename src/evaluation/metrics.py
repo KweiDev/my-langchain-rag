@@ -1,145 +1,89 @@
-"""Evaluation metrics for RAG pipeline."""
+"""Runtime diagnostics, explicitly distinct from labeled offline quality evaluation."""
 
-from typing import List, Dict, Any, Optional
-from dataclasses import dataclass, field
-from datetime import datetime
 import statistics
+from collections import Counter, deque
+from datetime import UTC, datetime
+
+from src.retrieval.text import tokens
 
 
-@dataclass
-class QueryMetrics:
-    """Metrics for a single query."""
-    query: str
-    response_length: int
-    num_sources: int
-    relevance_score: float
-    latency_ms: float
-    timestamp: datetime = field(default_factory=datetime.now)
+def percentile(values, fraction):
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    import math
+
+    return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
 
 
 class EvaluationMetrics:
-    """Track and compute evaluation metrics for RAG responses."""
-
-    def __init__(self, max_history: int = 1000):
+    def __init__(self, max_history=1000):
         self.max_history = max_history
-        self._history: List[QueryMetrics] = []
+        self._history = deque(maxlen=max_history)
         self._total_queries = 0
         self._total_errors = 0
+        self._counts = Counter()
 
     async def evaluate(
-        self,
-        query: str,
-        response: str,
-        sources: List[Dict[str, Any]],
-        latency_ms: Optional[float] = None
-    ) -> float:
-        """Evaluate a RAG response and return a relevance score."""
-
-        # Compute relevance score based on multiple factors
-        score = 0.0
-
-        # Factor 1: Source coverage (do we have sources?)
-        if sources:
-            source_score = min(len(sources) / 3, 1.0) * 0.3
-            score += source_score
-
-        # Factor 2: Response quality (not empty, reasonable length)
-        if response and len(response) > 50:
-            length_score = min(len(response) / 500, 1.0) * 0.3
-            score += length_score
-
-        # Factor 3: Query-response overlap (simple keyword matching)
-        query_terms = set(query.lower().split())
-        response_terms = set(response.lower().split())
-        if query_terms:
-            overlap = len(query_terms & response_terms) / len(query_terms)
-            score += overlap * 0.2
-
-        # Factor 4: Source quality (based on retrieval scores)
-        if sources:
-            avg_source_score = sum(s.get("score", 0) for s in sources) / len(sources)
-            score += avg_source_score * 0.2
-
-        # Record metrics
-        metrics = QueryMetrics(
-            query=query,
-            response_length=len(response),
-            num_sources=len(sources),
-            relevance_score=score,
-            latency_ms=latency_ms or 0
-        )
-        self._record_metrics(metrics)
-
-        return score
-
-    def _record_metrics(self, metrics: QueryMetrics):
-        """Record metrics for history tracking."""
-        self._history.append(metrics)
-        self._total_queries += 1
-
-        # Trim history if needed
-        if len(self._history) > self.max_history:
-            self._history = self._history[-self.max_history:]
-
-    def record_error(self):
-        """Record an error occurrence."""
-        self._total_errors += 1
-
-    def get_summary(self) -> Dict[str, Any]:
-        """Get summary statistics."""
-        if not self._history:
-            return {
-                "total_queries": self._total_queries,
-                "total_errors": self._total_errors,
-                "error_rate": 0.0,
-                "avg_relevance_score": 0.0,
-                "avg_response_length": 0,
-                "avg_sources_per_query": 0,
-                "avg_latency_ms": 0
+        self, query, response, sources, latency_ms=None, *, scope="local", cached=False, stages=None
+    ):
+        # This overlap proxy cannot establish truth, entailment or answer correctness.
+        answer_terms = set(tokens(response))
+        context_terms = set(tokens(" ".join(source.get("text", "") for source in sources)))
+        proxy = len(answer_terms & context_terms) / len(answer_terms) if answer_terms else 0.0
+        self._history.append(
+            {
+                "query": query,
+                "response_length": len(response),
+                "num_sources": len(sources),
+                "evidence_token_coverage": proxy,
+                "latency_ms": latency_ms or 0,
+                "scope": scope,
+                "cached": cached,
+                "stages": stages or {},
+                "timestamp": datetime.now(UTC).isoformat(),
             }
-
-        relevance_scores = [m.relevance_score for m in self._history]
-        response_lengths = [m.response_length for m in self._history]
-        source_counts = [m.num_sources for m in self._history]
-        latencies = [m.latency_ms for m in self._history if m.latency_ms > 0]
-
-        error_rate = (
-            self._total_errors / self._total_queries
-            if self._total_queries > 0 else 0.0
         )
+        self._total_queries += 1
+        self._counts[(scope, "queries")] += 1
+        self._counts[(scope, "cache_hits")] += int(cached)
+        return proxy
 
+    def record_error(self, scope="local"):
+        self._total_errors += 1
+        self._counts[(scope, "errors")] += 1
+
+    def get_summary(self, scope=None):
+        recent = [item for item in self._history if scope is None or item["scope"] == scope]
+        queries = self._total_queries if scope is None else self._counts[(scope, "queries")]
+        errors = self._total_errors if scope is None else self._counts[(scope, "errors")]
+        hits = (
+            sum(count for (_, kind), count in self._counts.items() if kind == "cache_hits")
+            if scope is None
+            else self._counts[(scope, "cache_hits")]
+        )
+        latencies = [item["latency_ms"] for item in recent]
         return {
-            "total_queries": self._total_queries,
-            "total_errors": self._total_errors,
-            "error_rate": round(error_rate, 4),
-            "avg_relevance_score": round(statistics.mean(relevance_scores), 4),
-            "min_relevance_score": round(min(relevance_scores), 4),
-            "max_relevance_score": round(max(relevance_scores), 4),
-            "avg_response_length": round(statistics.mean(response_lengths)),
-            "avg_sources_per_query": round(statistics.mean(source_counts), 2),
-            "avg_latency_ms": round(statistics.mean(latencies), 2) if latencies else 0,
-            "p95_latency_ms": round(
-                sorted(latencies)[int(len(latencies) * 0.95)] if latencies else 0, 2
+            "total_queries": queries,
+            "total_errors": errors,
+            "error_rate": errors / (queries + errors) if queries + errors else 0.0,
+            "cache_hit_rate": hits / queries if queries else 0.0,
+            "history_count": len(recent),
+            "avg_evidence_token_coverage": statistics.mean(
+                item["evidence_token_coverage"] for item in recent
             )
+            if recent
+            else 0.0,
+            "avg_latency_ms": statistics.mean(latencies) if latencies else 0.0,
+            "p50_latency_ms": percentile(latencies, 0.5),
+            "p95_latency_ms": percentile(latencies, 0.95),
+            "quality_note": "Token coverage is a diagnostic proxy, not factual correctness.",
         }
 
-    def get_recent_queries(self, limit: int = 10) -> List[Dict[str, Any]]:
-        """Get recent query metrics."""
-        recent = self._history[-limit:]
-        return [
-            {
-                "query": m.query[:100],
-                "relevance_score": round(m.relevance_score, 4),
-                "response_length": m.response_length,
-                "num_sources": m.num_sources,
-                "latency_ms": round(m.latency_ms, 2),
-                "timestamp": m.timestamp.isoformat()
-            }
-            for m in reversed(recent)
-        ]
+    def get_recent_queries(self, limit=10, scope="local"):
+        return [dict(item) for item in reversed(self._history) if item["scope"] == scope][:limit]
 
     def reset(self):
-        """Reset all metrics."""
-        self._history = []
-        self._total_queries = 0
-        self._total_errors = 0
+        self._history.clear()
+        self._counts.clear()
+        self._total_queries = self._total_errors = 0
